@@ -1,4 +1,4 @@
-// 仕様: docs/spec/isbn-lookup.md#制約・関連機能（取得元は openBD → Google Books → 国立国会図書館 の順）
+// 仕様: docs/spec/isbn-lookup.md#制約・関連機能（取得元は openBD → Google Books → 国立国会図書館 → Open Library の順）
 import { XMLParser } from "fast-xml-parser";
 import { normalizeIsbn } from "./isbn";
 
@@ -13,12 +13,13 @@ export type BookInfo = {
   description: string | null;
 };
 
-export type SourceId = "ndl" | "google" | "openbd";
+export type SourceId = "ndl" | "google" | "openbd" | "openlibrary";
 
 export const SOURCE_LABEL: Record<SourceId, string> = {
   ndl: "国立国会図書館",
   google: "Google Books",
   openbd: "openBD",
+  openlibrary: "Open Library",
 };
 
 export type LookupResult =
@@ -214,13 +215,58 @@ async function fetchOpenBd(isbn: string): Promise<BookInfo | null> {
   return parseOpenBd(await fetchText(`https://api.openbd.jp/v1/get?isbn=${isbn}`));
 }
 
+// --- Open Library ---
+
+export function parseOpenLibrary(body: string, isbn: string): BookInfo | null {
+  // 見つからない場合は {} が返る。見つかると { "ISBN:<isbn>": {...} } になる
+  const data = JSON.parse(body) as Record<string, Json>;
+  const v = data[`ISBN:${isbn}`] ?? Object.values(data)[0];
+  const baseTitle = str(v?.title);
+  if (!v || !baseTitle) return null;
+  const subtitle = str(v.subtitle);
+  const cover = v.cover as Json | undefined;
+  return {
+    title: subtitle ? `${baseTitle} : ${subtitle}` : baseTitle,
+    altTitle: null,
+    authors: arr(v.authors as Json[] | undefined)
+      .map((a) => cleanName(str(a.name) ?? ""))
+      .filter(Boolean),
+    publisher: str(arr(v.publishers as Json[] | undefined)[0]?.name),
+    publishedOn: normalizeDate(str(v.publish_date)),
+    pages: toPositiveInt(v.number_of_pages),
+    coverUrl: str(cover?.large) ?? str(cover?.medium),
+    description: null,
+  };
+}
+
+async function fetchOpenLibrary(isbn: string): Promise<BookInfo | null> {
+  const url = `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`;
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    cache: "no-store",
+    // Open Library は、利用者を識別できる User-Agent を付けるよう求めている
+    headers: { "User-Agent": "Bookshelf/0.1 (self-hosted personal book catalog)" },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return parseOpenLibrary(await res.text(), isbn);
+}
+
 // --- 問い合わせ ---
 
-const SOURCES: { id: SourceId; fetch: (isbn: string) => Promise<BookInfo | null>; canFill: boolean }[] = [
-  { id: "openbd", fetch: fetchOpenBd, canFill: true },
-  { id: "google", fetch: fetchGoogle, canFill: true },
-  // 表紙もあらすじも無く、応答も遅いため、補うための問い合わせには使わない
-  { id: "ndl", fetch: fetchNdl, canFill: false },
+const SOURCES: {
+  id: SourceId;
+  fetch: (isbn: string) => Promise<BookInfo | null>;
+  // 取得時に、主の表紙・あらすじを補うための問い合わせに使うか
+  canFill: boolean;
+  // 同じ番号の取得元は、同時に問い合わせる（応答が遅い取得元の待ち時間を重ねないため）。結果の採用は、並びの順に行う
+  group: number;
+}[] = [
+  { id: "openbd", fetch: fetchOpenBd, canFill: true, group: 0 },
+  { id: "google", fetch: fetchGoogle, canFill: true, group: 1 },
+  // 表紙もあらすじも無く、応答も遅いため、取得時の補うための問い合わせには使わない。ページ数を持つため、裏の補完には使う
+  // 国立国会図書館と Open Library は、どちらも応答が遅い（5〜10秒）ため、同時に問い合わせる
+  { id: "ndl", fetch: fetchNdl, canFill: false, group: 2 },
+  { id: "openlibrary", fetch: fetchOpenLibrary, canFill: true, group: 2 },
 ];
 
 // 仕様: docs/spec/isbn-lookup.md#制約・関連機能
@@ -229,44 +275,95 @@ const SOURCES: { id: SourceId; fetch: (isbn: string) => Promise<BookInfo | null>
 // 2. 主で表紙画像かあらすじが空なら、主より後ろの取得元で補う（空の項目だけ。主の値は上書きしない）。
 //    補う問い合わせの失敗は無視する。
 export async function lookupIsbn(isbn: string): Promise<LookupResult> {
+  // 問い合わせ済みの結果。同じグループで同時に問い合わせた取得元の結果は、補完でも使い回す
+  const done = new Map<SourceId, BookInfo | null | { error: unknown }>();
+
   let answered = false;
   let primaryIndex = -1;
   let info: BookInfo | null = null;
-  for (const [i, source] of SOURCES.entries()) {
-    try {
-      const found = await source.fetch(isbn);
-      answered = true;
-      if (found) {
-        primaryIndex = i;
-        info = { ...found };
-        break;
+  const groups = [...new Set(SOURCES.map((s) => s.group))];
+  for (const g of groups) {
+    const members = SOURCES.filter((s) => s.group === g);
+    const results = await Promise.allSettled(members.map((m) => m.fetch(isbn)));
+    for (const [k, r] of results.entries()) {
+      const source = members[k];
+      if (r.status === "rejected") {
+        // 障害の調査のため、サーバーログに残す。次の取得元へ進む
+        console.warn(`[lookup] ${source.id} に接続できませんでした:`, r.reason);
+        done.set(source.id, { error: r.reason });
+        continue;
       }
-    } catch (e) {
-      // 次の取得元へ進む。障害の調査のためサーバーログに残す
-      console.warn(`[lookup] ${source.id} に接続できませんでした:`, e);
+      answered = true;
+      done.set(source.id, r.value);
+      if (r.value && !info) {
+        primaryIndex = SOURCES.indexOf(source);
+        info = { ...r.value };
+      }
     }
+    if (info) break;
   }
   if (!info) return answered ? { kind: "notfound" } : { kind: "error" };
 
   const sources: SourceId[] = [SOURCES[primaryIndex].id];
   for (const source of SOURCES.slice(primaryIndex + 1).filter((s) => s.canFill)) {
     if (info.coverUrl && info.description) break;
-    try {
-      const extra = await source.fetch(isbn);
-      if (!extra) continue;
-      let filled = false;
-      if (!info.coverUrl && extra.coverUrl) {
-        info.coverUrl = extra.coverUrl;
-        filled = true;
+    let extra: BookInfo | null = null;
+    const cached = done.get(source.id);
+    if (cached !== undefined) {
+      extra = cached && !("error" in cached) ? cached : null;
+    } else {
+      try {
+        extra = await source.fetch(isbn);
+      } catch (e) {
+        console.warn(`[lookup] ${source.id} に接続できませんでした（補完のため無視）:`, e);
       }
-      if (!info.description && extra.description) {
-        info.description = extra.description;
-        filled = true;
-      }
-      if (filled) sources.push(source.id);
-    } catch (e) {
-      console.warn(`[lookup] ${source.id} に接続できませんでした（補完のため無視）:`, e);
     }
+    if (!extra) continue;
+    let filled = false;
+    if (!info.coverUrl && extra.coverUrl) {
+      info.coverUrl = extra.coverUrl;
+      filled = true;
+    }
+    if (!info.description && extra.description) {
+      info.description = extra.description;
+      filled = true;
+    }
+    if (filled) sources.push(source.id);
   }
   return { kind: "found", sources, info };
+}
+
+// --- 本の登録後の、裏での補完 ---
+
+export type FillableFields = Pick<BookInfo, "altTitle" | "authors" | "publisher" | "publishedOn" | "pages" | "coverUrl" | "description">;
+
+// 仕様: docs/spec/isbn-lookup.md#実現内容（What）（登録後の補完）
+// すべての取得元に、同時に問い合わせる。接続できなかった取得元は、無視する。
+// 返す配列は、優先順位（openBD → Google Books → 国立国会図書館 → Open Library）に並ぶ。
+export async function lookupAllForFill(isbn: string): Promise<BookInfo[]> {
+  const results = await Promise.allSettled(SOURCES.map((s) => s.fetch(isbn)));
+  const infos: BookInfo[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") {
+      if (r.value) infos.push(r.value);
+    } else {
+      console.warn(`[lookup] ${SOURCES[i].id} に接続できませんでした（登録後の補完のため無視）:`, r.reason);
+    }
+  });
+  return infos;
+}
+
+// 項目ごとに、優先順位の高い取得元の、空ではない値を選ぶ。タイトルは対象外。
+export function mergeForFill(infos: BookInfo[]): Partial<FillableFields> {
+  const patch: Partial<FillableFields> = {};
+  for (const info of infos) {
+    if (patch.authors === undefined && info.authors.length > 0) patch.authors = info.authors;
+    if (patch.altTitle === undefined && info.altTitle) patch.altTitle = info.altTitle;
+    if (patch.publisher === undefined && info.publisher) patch.publisher = info.publisher;
+    if (patch.publishedOn === undefined && info.publishedOn) patch.publishedOn = info.publishedOn;
+    if (patch.pages === undefined && info.pages) patch.pages = info.pages;
+    if (patch.coverUrl === undefined && info.coverUrl) patch.coverUrl = info.coverUrl;
+    if (patch.description === undefined && info.description) patch.description = info.description;
+  }
+  return patch;
 }
