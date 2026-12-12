@@ -48,19 +48,21 @@ npm test           # 単体テスト
 
 ## 書誌情報の取得元（API）
 
-ISBN から書誌情報を取得するために、次の3つの API を使う。いずれもサーバー側（Next.js のサーバー処理）から呼び出す。
+ISBN から書誌情報を取得するために、次の4つの API を使う。いずれもサーバー側（Next.js のサーバー処理）から呼び出す。
 
 | 取得元 | 呼び出し先 | API キー | 取得できる項目 |
 |---|---|---|---|
 | [openBD](https://openbd.jp/) | `https://api.openbd.jp/v1/get?isbn=<ISBN>` | 不要 | タイトル・著者・出版社・出版日・表紙・あらすじ（版元が登録した分のみ） |
 | [Google Books](https://developers.google.com/books/docs/v1/using) | `https://www.googleapis.com/books/v1/volumes?q=<ISBN>` | 推奨（下記） | タイトル・著者・出版社・出版日・ページ数・表紙・あらすじ |
 | [国立国会図書館サーチ](https://ndlsearch.ndl.go.jp/help/api/specifications) | `https://ndlsearch.ndl.go.jp/api/opensearch?isbn=<ISBN>` | 不要 | タイトル・著者・出版社・出版日・ページ数（表紙・あらすじは無い） |
+| [Open Library](https://openlibrary.org/dev/docs/api/books) | `https://openlibrary.org/api/books?bibkeys=ISBN:<ISBN>&format=json&jscmd=data` | 不要 | タイトル・著者・出版社・出版年・ページ数・表紙（洋書に強い。日本の本は一部） |
 
 ### 問い合わせの順と補完
 
-1. openBD → Google Books → 国立国会図書館 の順に問い合わせ、書誌情報が最初に見つかった取得元を「主」とする。接続できなかった取得元は飛ばす。
+1. openBD → Google Books → 国立国会図書館 → Open Library の順に問い合わせ、書誌情報が最初に見つかった取得元を「主」とする。接続できなかった取得元は飛ばす。
 2. 主で表紙画像またはあらすじが空なら、主より後ろの取得元で、空の項目だけを補う。主の値は上書きしない。
-3. 国立国会図書館は、表紙もあらすじも無く応答も遅い（5〜10秒かかることがある）ため、補うための問い合わせには使わない。
+3. 国立国会図書館は、表紙もあらすじも無く応答も遅い（5〜10秒かかることがある）ため、取得時に補うための問い合わせには使わない。
+4. **本を登録した後**、ISBN が入っている本について、サーバーが裏で、使えるすべての取得元に問い合わせ、**空の項目だけ**を補う（著者・出版社・出版日・ページ数・表紙・あらすじ・別タイトル）。ページ数は、国立国会図書館や Open Library が持つ。タイトルは変えず、入力済みの値は上書きしない。登録の操作は、補完の完了を待たない。
 
 詳細は [docs/spec/isbn-lookup.md](docs/spec/isbn-lookup.md) を参照。
 
