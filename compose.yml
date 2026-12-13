@@ -1,0 +1,19 @@
+# 仕様: docs/spec/deployment.md
+name: bookshelf
+
+services:
+  bookshelf:
+    build: .
+    env_file:
+      - path: .env.local          # API キー（任意）
+        required: false
+    environment:
+      BOOKSHELF_DB: /app/data/bookshelf.db
+    user: "${UID:-1000}:${GID:-1000}"
+    init: true
+    stop_grace_period: 30s        # 登録後の自動補完が終わるのを待つ
+    volumes:
+      - ./data:/app/data          # 蔵書データ。先に mkdir -p data しておく
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8095}:3000"
+    restart: unless-stopped

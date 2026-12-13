@@ -1,0 +1,18 @@
+# 仕様: docs/spec/deployment.md#受入基準 4（秘密情報と蔵書データをイメージに含めない）
+.env
+.env.*
+data/
+backups/
+*.db
+*.db-*
+
+# 依存・ビルド成果物（イメージの中で作り直す）
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+.git
+.vscode/
+.idea/
+*.log
