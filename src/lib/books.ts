@@ -153,3 +153,30 @@ export function updateBook(id: number, b: BookInput): void {
 export function deleteBook(id: number): void {
   db().prepare("DELETE FROM books WHERE id = ?").run(id);
 }
+
+// 仕様: docs/spec/isbn-lookup.md#受入基準 33（登録後の補完は、空の項目だけを更新し、入力済みの値を上書きしない）
+// 更新の条件に「いま空であること」を含めることで、補完の途中で行われた編集も上書きしない。
+export type FillPatch = Partial<Pick<BookInput, "altTitle" | "authors" | "publisher" | "publishedOn" | "pages" | "coverUrl" | "description">>;
+
+export function fillEmptyFields(id: number, patch: FillPatch): void {
+  const text: [keyof FillPatch, string][] = [
+    ["altTitle", "alt_title"],
+    ["publisher", "publisher"],
+    ["publishedOn", "published_on"],
+    ["coverUrl", "cover_url"],
+    ["description", "description"],
+  ];
+  const d = db();
+  for (const [key, col] of text) {
+    const v = patch[key];
+    if (typeof v === "string" && v.trim()) {
+      d.prepare(`UPDATE books SET ${col} = ? WHERE id = ? AND (${col} IS NULL OR ${col} = '')`).run(v, id);
+    }
+  }
+  if (patch.pages && Number.isInteger(patch.pages) && patch.pages >= 1) {
+    d.prepare("UPDATE books SET pages = ? WHERE id = ? AND pages IS NULL").run(patch.pages, id);
+  }
+  if (patch.authors && patch.authors.length > 0) {
+    d.prepare("UPDATE books SET authors = ? WHERE id = ? AND authors = '[]'").run(JSON.stringify(patch.authors), id);
+  }
+}

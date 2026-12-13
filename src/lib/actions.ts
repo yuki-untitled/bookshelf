@@ -1,6 +1,7 @@
 "use server";
 // 仕様: docs/spec/book-management.md（登録・編集・削除）, docs/spec/reading-record.md（ステータス・評価・読了日）
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import {
   STATUSES,
@@ -12,6 +13,7 @@ import {
   type BookInput,
   type Status,
 } from "./books";
+import { enrichBook } from "./enrich";
 import { normalizeIsbn } from "./isbn";
 import { SOURCE_LABEL, lookupIsbn, type BookInfo } from "./lookup";
 
@@ -117,6 +119,8 @@ export async function createBook(_prev: FormState, fd: FormData): Promise<FormSt
   const { input, state } = parse(fd);
   if (!input) return state!;
   const id = insertBook(input);
+  // 仕様: docs/spec/isbn-lookup.md（登録の直後に1回、空の項目を裏で補う。完了は待たない）
+  after(() => enrichBook(id));
   revalidatePath("/");
   redirect(`/books/${id}`);
 }
@@ -217,6 +221,7 @@ export async function registerScannedAction(raw: string, owned: boolean, info: B
     review: null,
     finishedOn: null,
   });
+  after(() => enrichBook(id));
   revalidatePath("/");
   return { status: "ok", id, title };
 }

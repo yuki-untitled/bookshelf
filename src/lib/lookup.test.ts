@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanName, lookupIsbn, normalizeDate, parseGoogle, parseNdl, parseOpenBd, splitParallelTitle } from "./lookup";
+import { cleanName, lookupIsbn, normalizeDate, parseGoogle, parseNdl, parseOpenBd, parseOpenLibrary, splitParallelTitle, lookupAllForFill, mergeForFill, type BookInfo } from "./lookup";
 
 const ISBN = "9784101092058";
 
@@ -195,14 +195,22 @@ describe("lookupIsbn", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   // URL ごとに応答を切り替える。値が Error なら接続失敗、文字列なら本文。
-  function stubFetch(responses: { ndl: string | Error; google: string | Error; openbd: string | Error }) {
+  type Reply = string | Error;
+  function stubFetch(responses: { ndl: Reply; google: Reply; openbd: Reply; openlibrary?: Reply }) {
     const calls: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        const name = url.includes("ndlsearch") ? "ndl" : url.includes("googleapis") ? "google" : "openbd";
+        const name = url.includes("ndlsearch")
+          ? "ndl"
+          : url.includes("googleapis")
+            ? "google"
+            : url.includes("openlibrary")
+              ? "openlibrary"
+              : "openbd";
         calls.push(name);
-        const r = responses[name];
+        const r = responses[name as keyof typeof responses];
+        if (r === undefined) throw new Error(`想定していない問い合わせ: ${name}`);
         if (r instanceof Error) throw r;
         return new Response(r, { status: 200 });
       }),
@@ -254,7 +262,7 @@ describe("lookupIsbn", () => {
     const calls = stubFetch({ ndl: NDL_XML, google: GOOGLE_EMPTY, openbd: openBd({ cover: false, description: false }) });
     const r = await lookupIsbn(ISBN);
     expect(r).toMatchObject({ kind: "found", sources: ["openbd"] });
-    expect(calls).toEqual(["openbd", "google"]);
+    expect(calls).toEqual(["openbd", "google", "google", "openlibrary"]); // Google は検索し直す
   });
 
   it("補うための問い合わせだけが失敗しても、取得は成功する", async () => {
@@ -268,6 +276,22 @@ describe("lookupIsbn", () => {
     const r = await lookupIsbn(ISBN);
     expect(r).toMatchObject({ kind: "found", sources: ["google"] });
     expect(calls).toEqual(["openbd", "google"]);
+  });
+
+  // 仕様: docs/spec/isbn-lookup.md#受入基準 37
+  it("Google Books は、ISBN だけの検索で一致が無ければ、isbn: を付けて検索し直す", async () => {
+    const queries: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (!url.includes("googleapis")) return new Response("[null]", { status: 200 });
+        const q = new URL(url).searchParams.get("q")!;
+        queries.push(q);
+        return new Response(q.startsWith("isbn:") ? GOOGLE_JSON : GOOGLE_EMPTY, { status: 200 });
+      }),
+    );
+    expect(await lookupIsbn(ISBN)).toMatchObject({ kind: "found", sources: ["google"] });
+    expect(queries).toEqual([ISBN, `isbn:${ISBN}`]);
   });
 
   it("接続できなければ次の取得元を主にする", async () => {
@@ -293,5 +317,103 @@ describe("lookupIsbn", () => {
   it("一部が接続できず、残りで見つからなければ notfound", async () => {
     stubFetch({ ndl: NDL_EMPTY, google: down, openbd: "[null]" });
     expect(await lookupIsbn(ISBN)).toEqual({ kind: "notfound" });
+  });
+
+  it("国立国会図書館と Open Library は、同時に問い合わせる。結果は国立国会図書館を先に採用し、Open Library の表紙で補う。問い合わせは1回ずつ", async () => {
+    const ol = OPENLIBRARY_JSON.replace("9780440335702", ISBN);
+    const calls = stubFetch({ ndl: NDL_XML, google: GOOGLE_EMPTY, openbd: "[null]", openlibrary: ol });
+    const r = await lookupIsbn(ISBN);
+    if (r.kind !== "found") throw new Error("not found");
+    expect(r.sources).toEqual(["ndl", "openlibrary"]);
+    expect(r.info.title).toBe("新編銀河鉄道の夜"); // 国立国会図書館が主
+    expect(r.info.coverUrl).toContain("covers.openlibrary.org"); // Open Library の表紙で補う
+    expect(calls.filter((c) => c === "openlibrary")).toHaveLength(1);
+    expect(calls.filter((c) => c === "ndl")).toHaveLength(1);
+  });
+
+  it("国立国会図書館だけが接続できなくても、同時に問い合わせた Open Library を主にできる", async () => {
+    const ol = OPENLIBRARY_JSON.replace("9780440335702", ISBN);
+    stubFetch({ ndl: down, google: GOOGLE_EMPTY, openbd: "[null]", openlibrary: ol });
+    expect(await lookupIsbn(ISBN)).toMatchObject({ kind: "found", sources: ["openlibrary"] });
+  });
+});
+
+const OPENLIBRARY_JSON = JSON.stringify({
+  "ISBN:9780440335702": {
+    title: "The Google Story",
+    subtitle: "Inside the Hottest Business, Media, and Technology Success of Our Time",
+    authors: [{ name: "David A. Vise" }, { name: "Malseed, Mark" }],
+    publishers: [{ name: "Bantam" }],
+    publish_date: "November 15, 2005",
+    number_of_pages: 394,
+    cover: { small: "https://covers.openlibrary.org/b/id/1-S.jpg", large: "https://covers.openlibrary.org/b/id/1-L.jpg" },
+  },
+});
+
+describe("parseOpenLibrary", () => {
+  it("書誌情報・ページ数・表紙を取り出す（副題は ' : ' でつなぐ）", () => {
+    expect(parseOpenLibrary(OPENLIBRARY_JSON, "9780440335702")).toEqual({
+      title: "The Google Story : Inside the Hottest Business, Media, and Technology Success of Our Time",
+      altTitle: null,
+      authors: ["David A. Vise", "Malseed Mark"],
+      publisher: "Bantam",
+      publishedOn: "2005",
+      pages: 394,
+      coverUrl: "https://covers.openlibrary.org/b/id/1-L.jpg",
+      description: null,
+    });
+  });
+  it("見つからない場合（{}）は null", () => {
+    expect(parseOpenLibrary("{}", "9780440335702")).toBeNull();
+  });
+  it("表紙が無い本は、coverUrl が null", () => {
+    const json = JSON.stringify({ "ISBN:9780440335702": { title: "本" } });
+    expect(parseOpenLibrary(json, "9780440335702")?.coverUrl).toBeNull();
+  });
+});
+
+// 仕様: docs/spec/isbn-lookup.md#受入基準 32〜35（登録後の補完）
+describe("mergeForFill", () => {
+  const info = (o: Partial<BookInfo>): BookInfo => ({
+    title: "t", altTitle: null, authors: [], publisher: null, publishedOn: null, pages: null, coverUrl: null, description: null, ...o,
+  });
+  it("項目ごとに、優先順位が高い取得元の、空でない値を選ぶ", () => {
+    const patch = mergeForFill([
+      info({ authors: ["A"], publisher: "P1" }),
+      info({ authors: ["B"], publisher: "P2", pages: 100, coverUrl: "https://c/1" }),
+      info({ pages: 200, description: "D" }),
+    ]);
+    expect(patch).toEqual({ authors: ["A"], publisher: "P1", pages: 100, coverUrl: "https://c/1", description: "D" });
+  });
+  it("タイトルは含めない", () => {
+    expect(mergeForFill([info({ title: "別のタイトル" })])).not.toHaveProperty("title");
+  });
+  it("何も無ければ空", () => {
+    expect(mergeForFill([])).toEqual({});
+  });
+});
+
+describe("lookupAllForFill", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("接続できない取得元は無視し、優先順位で返す", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const name = url.includes("ndlsearch") ? "ndl" : url.includes("googleapis") ? "google" : url.includes("openlibrary") ? "openlibrary" : "openbd";
+        calls.push(name);
+        if (name === "google") throw new Error("down");
+        if (name === "ndl") return new Response(NDL_XML, { status: 200 });
+        if (name === "openlibrary") return new Response(OPENLIBRARY_JSON.replace("9780440335702", "9784101092058"), { status: 200 });
+        return new Response(OPENBD_JSON, { status: 200 });
+      }),
+    );
+    const infos = await lookupAllForFill("9784101092058");
+    expect(calls.sort()).toEqual(["google", "ndl", "openbd", "openlibrary"]);
+    expect(infos.map((i) => i.title)).toEqual(["ONE PIECE 100", "新編銀河鉄道の夜", expect.stringContaining("The Google Story")]);
+  });
+  it("すべて接続できなければ、空の配列", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
+    expect(await lookupAllForFill("9784101092058")).toEqual([]);
   });
 });
