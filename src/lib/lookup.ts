@@ -162,11 +162,14 @@ export function parseGoogle(body: string, isbn: string): BookInfo | null {
   };
 }
 
+// 仕様: docs/spec/isbn-lookup.md#受入基準 37（ISBN だけの検索で一致が無ければ、「isbn:」を付けて検索し直す）
 async function fetchGoogle(isbn: string): Promise<BookInfo | null> {
-  // 「isbn:」などの絞り込み付き検索は結果が0件になることがあるため、ISBN だけをキーワードにして検索する
   const key = process.env.GOOGLE_BOOKS_API_KEY;
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${isbn}${key ? `&key=${encodeURIComponent(key)}` : ""}`;
-  return parseGoogle(await fetchText(url), isbn);
+  const search = async (query: string) => {
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${query}${key ? `&key=${encodeURIComponent(key)}` : ""}`;
+    return parseGoogle(await fetchText(url), isbn);
+  };
+  return (await search(isbn)) ?? (await search(`isbn:${isbn}`));
 }
 
 // --- openBD ---

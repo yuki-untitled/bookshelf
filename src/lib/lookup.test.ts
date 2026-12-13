@@ -262,7 +262,7 @@ describe("lookupIsbn", () => {
     const calls = stubFetch({ ndl: NDL_XML, google: GOOGLE_EMPTY, openbd: openBd({ cover: false, description: false }) });
     const r = await lookupIsbn(ISBN);
     expect(r).toMatchObject({ kind: "found", sources: ["openbd"] });
-    expect(calls).toEqual(["openbd", "google", "openlibrary"]);
+    expect(calls).toEqual(["openbd", "google", "google", "openlibrary"]); // Google は検索し直す
   });
 
   it("補うための問い合わせだけが失敗しても、取得は成功する", async () => {
@@ -276,6 +276,22 @@ describe("lookupIsbn", () => {
     const r = await lookupIsbn(ISBN);
     expect(r).toMatchObject({ kind: "found", sources: ["google"] });
     expect(calls).toEqual(["openbd", "google"]);
+  });
+
+  // 仕様: docs/spec/isbn-lookup.md#受入基準 37
+  it("Google Books は、ISBN だけの検索で一致が無ければ、isbn: を付けて検索し直す", async () => {
+    const queries: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (!url.includes("googleapis")) return new Response("[null]", { status: 200 });
+        const q = new URL(url).searchParams.get("q")!;
+        queries.push(q);
+        return new Response(q.startsWith("isbn:") ? GOOGLE_JSON : GOOGLE_EMPTY, { status: 200 });
+      }),
+    );
+    expect(await lookupIsbn(ISBN)).toMatchObject({ kind: "found", sources: ["google"] });
+    expect(queries).toEqual([ISBN, `isbn:${ISBN}`]);
   });
 
   it("接続できなければ次の取得元を主にする", async () => {
