@@ -57,7 +57,7 @@ docker compose up -d --build   # 起動・更新
 
 `http://127.0.0.1:8095/` で開く。ポートを変える場合は `HOST_PORT`、待ち受けアドレスを変える場合は `HOST_BIND` を指定する。API キーは `.env.local` に書く。
 
-スマートフォンのカメラを使うには HTTPS が必要で、アプリにはログイン機能が無い。HTTPS と本人以外の遮断は、入口（リバースプロキシや VPN）で行う。Docker で動かしているリバースプロキシは、ネットワーク `bookshelf_default` に接続し、`bookshelf:3000` へ転送する。
+スマートフォンのカメラを使うには HTTPS が必要。アプリにはログイン機能が無いため、インターネットには公開せず、自宅 LAN と VPN（Tailscale）から使う。Docker で動かしているリバースプロキシは、ネットワーク `bookshelf_default` に接続し、`bookshelf:3000` へ転送する。
 
 ## 書誌情報の取得元（API）
 

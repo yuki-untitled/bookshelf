@@ -22,7 +22,7 @@
 6. **キー無し**: `.env.local` が無くても起動し、画面が表示される。
 
 ## 制約・関連機能
-- HTTPS と本人以外の遮断は、このアプリの外側（公開経路の入口）で行う（[book-management.md](book-management.md) の受入基準12）。入口の設定は、この仕様に含めない。
+- HTTPS と接続元の制限は、このアプリの外側（リバースプロキシと VPN）で行う（[book-management.md](book-management.md) の受入基準12）。入口の設定は、この仕様に含めない。
 - バックアップと復元は、この仕様に含めない（[book-management.md](book-management.md) の受入基準14）。
 
 ## 変更理由
