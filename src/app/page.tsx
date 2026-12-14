@@ -38,11 +38,16 @@ export default async function ShelfPage({ searchParams }: { searchParams: Search
   const counts = countByStatus();
   const total = STATUSES.reduce((n, s) => n + counts[s], 0);
   const keep = { q, owned: owned ?? "", sort: sort === "newest" ? "" : sort };
+  const conditions = [
+    q && `検索: ${q}`,
+    owned && (owned === "owned" ? "所有している" : "所有していない"),
+    sort !== "newest" && (sort === "title" ? "タイトル順" : "評価が高い順"),
+  ].filter(Boolean);
 
   return (
     <div>
       <div className="shelf-head">
-        <h1>Bookshelf</h1>
+        <h1 className="shelf-title">Bookshelf</h1>
 
         <nav className="chips" aria-label="読書ステータスで絞り込み">
           <Link href={href(keep)} className="chip" aria-current={!status}>
@@ -55,23 +60,15 @@ export default async function ShelfPage({ searchParams }: { searchParams: Search
           ))}
         </nav>
 
-        <form action="/" method="get" className="search" role="search">
-          {status && <input type="hidden" name="status" value={status} />}
-          <input type="search" name="q" defaultValue={q} placeholder="タイトル・著者で検索" aria-label="タイトル・著者で検索" />
-          <select name="owned" defaultValue={owned ?? ""} aria-label="所有で絞り込み">
-            <option value="">所有: すべて</option>
-            <option value="owned">所有している</option>
-            <option value="not-owned">所有していない</option>
-          </select>
-          <select name="sort" defaultValue={sort} aria-label="並べ替え">
-            <option value="newest">登録が新しい順</option>
-            <option value="title">タイトル順</option>
-            <option value="rating">評価が高い順</option>
-          </select>
-          <button type="submit" className="btn btn-primary">
-            検索
-          </button>
-        </form>
+        {/* 仕様: docs/spec/design.md#受入基準 18（指定中の条件と解除。900px以上はツールバーの入力欄で分かる） */}
+        {conditions.length > 0 && (
+          <div className="active-search">
+            <span className="muted small">{conditions.join(" ／ ")}</span>
+            <Link href={href({ status: status ?? "" })} className="chip">
+              解除
+            </Link>
+          </div>
+        )}
       </div>
 
       {books.length === 0 ? (
