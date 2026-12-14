@@ -5,6 +5,7 @@ import { Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
 import { TabBar } from "@/components/TabBar";
 import { Toolbar } from "@/components/Toolbar";
+import { startupImages } from "@/lib/splash";
 
 const notoSansJp = Noto_Sans_JP({
   variable: "--font-noto-sans-jp",
@@ -15,6 +16,11 @@ const notoSansJp = Noto_Sans_JP({
 export const metadata: Metadata = {
   title: "Bookshelf",
   description: "自分専用の本棚",
+  applicationName: "Bookshelf",
+  // 仕様: docs/spec/design.md#受入基準 13〜15（iPhone のホーム画面への追加）
+  appleWebApp: { title: "Bookshelf", statusBarStyle: "black", startupImage: startupImages },
+  // Next.js は mobile-web-app-capable だけを出力する。起動画像には Apple 独自の指定も必要
+  other: { "apple-mobile-web-app-capable": "yes" },
 };
 
 export const viewport: Viewport = {
