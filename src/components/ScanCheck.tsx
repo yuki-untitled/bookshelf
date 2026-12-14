@@ -1,5 +1,5 @@
 "use client";
-// 仕様: docs/spec/isbn-lookup.md#実現内容（What）（所有確認）, docs/spec/design.md（所有確認の結果表示・下部ナビゲーション中央のボタン）
+// 仕様: docs/spec/isbn-lookup.md#実現内容（What）（所有確認）, docs/spec/design.md（所有確認の結果表示・下部タブバーと上部ツールバーのボタン）
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -20,12 +20,17 @@ type Ui =
   | { kind: "busy" }
   | { kind: "done"; id: number; title: string; owned: boolean; already: boolean };
 
-export function ScanCheck() {
+export function ScanCheck({ variant }: { variant: "tab" | "toolbar" }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className="nav-scan" onClick={() => setOpen(true)} aria-label="所有確認（バーコードを読み取る）">
-        <span className="nav-scan-icon" aria-hidden="true">
+      <button
+        type="button"
+        className={variant === "tab" ? "nav-scan" : "btn btn-primary"}
+        onClick={() => setOpen(true)}
+        aria-label="所有確認（バーコードを読み取る）"
+      >
+        <span className={variant === "tab" ? "nav-scan-icon" : "toolbar-scan-icon"} aria-hidden="true">
           ▥
         </span>
         所有確認
