@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ScanCheck } from "./ScanCheck";
 import { SearchFields } from "./SearchFields";
+import { OFFLINE_URL } from "@/lib/offline";
 
 export function TabBar() {
   const pathname = usePathname();
@@ -14,6 +15,9 @@ export function TabBar() {
   const sheetRef = useRef<HTMLDialogElement>(null);
   const searching = !!(params?.get("q") || params?.get("owned") || (params?.get("sort") || "newest") !== "newest");
   const close = () => sheetRef.current?.close();
+
+  // 圏外画面は専用の操作を出す（offline.md）
+  if (pathname === OFFLINE_URL) return null;
 
   return (
     <>

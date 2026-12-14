@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
+import { OfflineSync } from "@/components/OfflineSync";
 import { TabBar } from "@/components/TabBar";
 import { Toolbar } from "@/components/Toolbar";
 import { startupImages } from "@/lib/splash";
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense>
           <TabBar />
         </Suspense>
+        <OfflineSync />
       </body>
     </html>
   );

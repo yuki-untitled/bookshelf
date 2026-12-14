@@ -5,12 +5,16 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ScanCheck } from "./ScanCheck";
 import { SearchFields } from "./SearchFields";
+import { OFFLINE_URL } from "@/lib/offline";
 
 export function Toolbar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // 本棚以外の画面では、URL の値を検索条件として扱わない
   const params = pathname === "/" ? searchParams : null;
+
+  // 圏外画面は専用の操作を出す（offline.md）
+  if (pathname === OFFLINE_URL) return null;
 
   return (
     <header className="toolbar">

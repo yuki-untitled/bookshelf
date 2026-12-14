@@ -66,6 +66,10 @@ docker compose up -d --build   # 起動・更新
 - iPhone（Safari）: 共有ボタン →「ホーム画面に追加」
 - Android（Chrome）: 右上のメニュー →「ホーム画面に追加」または「アプリをインストール」
 
+## 圏外での利用
+
+接続できるときに一度開くと、蔵書データと表紙が端末に保存され、圏外でも所有確認と本棚の閲覧ができる（HTTPS で開いた場合だけ）。詳しくは [docs/spec/offline.md](docs/spec/offline.md)。
+
 ## 書誌情報の取得元（API）
 
 ISBN から書誌情報を取得するために、次の4つの API を使う。いずれもサーバー側（Next.js のサーバー処理）から呼び出す。

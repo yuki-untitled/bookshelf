@@ -609,6 +609,34 @@ textarea {
   }
 }
 
+/* 圏外画面（offline.md）。下部タブバーは通常の画面と同じ見た目を使う */
+button.chip {
+  font: inherit;
+  cursor: pointer;
+}
+
+.offline-filters {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-2);
+}
+
+.offline-actions {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .offline-filters {
+    grid-template-columns: 1fr auto;
+  }
+}
+
+@media (min-width: 900px) {
+  .offline-actions {
+    display: flex;
+  }
+}
+
 /* 視差効果を減らす設定ではアニメーションを出さない */
 @media (prefers-reduced-motion: no-preference) {
   .grid > li {
